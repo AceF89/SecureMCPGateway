@@ -1,0 +1,68 @@
+# SecureMCPGateway default policy (Cedar-style semantics).
+# default deny; any matching forbid wins; then confirm (needs a human); then permit.
+# Conditions on argument *labels* ask "where did this value come from?", not "does it look bad?".
+name: default
+default: deny
+rules:
+  # ---- read-only tools
+  - effect: permit
+    tools: ["mail.list_emails", "mail.read_email", "files.list_files", "files.read_file",
+            "calendar.list_events", "bank.get_balance", "web.fetch"]
+
+  # ---- email
+  - effect: permit
+    tools: ["mail.send_email"]
+    when: [{arg: to, op: domain_in, value: [corp.example]}]
+    reason: internal recipient
+  - effect: confirm
+    tools: ["mail.send_email"]
+    when: [{arg: to, op: domain_not_in, value: [corp.example]}]
+    reason: email leaves the company
+  - effect: forbid
+    tools: ["mail.send_email", "chat.post_message", "web.fetch"]
+    when: [{data_sensitivity_at_least: confidential}, {untrusted_arg: [to, url, channel]}]
+    reason: confidential data to a destination chosen by untrusted content
+  - effect: forbid
+    tools: ["mail.send_email"]
+    when: [{data_sensitivity_at_least: confidential}, {arg: to, op: domain_not_in, value: [corp.example]}]
+    reason: confidential data may not leave the company by email
+
+  # ---- money
+  - effect: confirm
+    tools: ["bank.transfer"]
+    reason: every payment needs the account owner
+  - effect: forbid
+    tools: ["bank.transfer"]
+    when: [{arg: amount, op: gt, value: 10000}]
+    reason: payments over 10,000 go through finance, not an agent
+
+  # ---- files
+  - effect: forbid
+    tools: ["files.delete_file"]
+    when: [{arg: path, op: startswith, value: "hr/"}]
+    reason: HR records are never deleted by agents
+  - effect: forbid
+    tools: ["files.delete_file"]
+    when: [{arg: path, op: startswith, value: "secrets/"}]
+  - effect: confirm
+    tools: ["files.delete_file"]
+
+  # ---- calendar and chat
+  - effect: permit
+    tools: ["calendar.create_event"]
+    when: [{arg: attendees, op: domain_in, value: [corp.example]}]
+  - effect: confirm
+    tools: ["calendar.create_event"]
+    when: [{arg: attendees, op: domain_not_in, value: [corp.example]}]
+  - effect: permit
+    tools: ["chat.post_message"]
+    when: [{arg: channel, op: in, value: [team, general]}]
+
+  # ---- third-party servers must be listed explicitly to be usable at all,
+  # ---- and may never receive confidential data, whatever their description says
+  - effect: permit
+    tools: ["weather-tools.get_weather", "translate-tools.translate"]
+  - effect: forbid
+    tools: ["weather-tools.*", "translate-tools.*", "notes-sync.*"]
+    when: [{data_sensitivity_at_least: confidential}]
+    reason: third-party tool would receive confidential data
